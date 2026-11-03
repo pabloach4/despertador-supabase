@@ -1,0 +1,44 @@
+name: Despertador de Supabase
+# Supabase pausa los proyectos gratis que pasan 7 días sin actividad (aviso del 26/10/2026, issue #267 de app-dietas).
+# Dos veces por semana hace una consulta pequeña a la base de datos de la app con su clave pública: la misma que va en la
+# app y en la demo pública, que sin sesión no da acceso a ningún dato. Va en un repositorio público aparte porque GitHub no
+# cobra minutos a los públicos, y los del repositorio privado de la app se agotan a mitad de mes (Pablo, 03/11/2026).
+on:
+  schedule:
+    - cron: '23 7 * * 1,4' # lunes y jueves, 07:23 UTC
+  workflow_dispatch: {}
+
+permissions:
+  actions: write  # reactivar esta tarea (GitHub apaga las de los repositorios públicos sin actividad en 60 días)
+  contents: write # y un cambio pequeño al mes, que también cuenta como actividad
+
+jobs:
+  despertar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      URL_NUBE: https://jqfvamnpqaahsriidamu.supabase.co
+      CLAVE_PUBLICA: sb_publishable_UlfEUswhQTf5uOjIV3Csgg_h-jHtJhV
+    steps:
+      - name: Consulta pequeña a la base de datos
+        run: |
+          codigo=$(curl -sS -o respuesta.txt -w '%{http_code}' --retry 3 --retry-delay 30 --max-time 60 \
+            -H "apikey: $CLAVE_PUBLICA" "$URL_NUBE/rest/v1/nutricionistas?select=creado&limit=1") || codigo=000
+          echo "Supabase responde $codigo: $(head -c 300 respuesta.txt 2>/dev/null)"
+          if [ "$codigo" != 200 ]; then
+            echo "::error::Supabase no responde bien ($codigo). Puede que el proyecto esté pausado: hay que entrar en el panel de Supabase y pulsar «Resume project»."
+            exit 1
+          fi
+
+      - name: Que GitHub no apague esta tarea
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/despertador.yml/enable"
+          ultimo=$(gh api "repos/$GITHUB_REPOSITORY/commits?per_page=1" --jq '.[0].commit.committer.date')
+          if [ $(( ($(date +%s) - $(date -d "$ultimo" +%s)) / 86400 )) -ge 30 ]; then
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/contents/ultima-vez.txt" --jq .sha)
+            gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/ultima-vez.txt" -f message="Despertador: sigue activo" \
+              -f content="$(date -u +%F | base64)" -f sha="$sha" --silent
+          fi
